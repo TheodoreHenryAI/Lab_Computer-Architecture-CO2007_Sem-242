@@ -1,0 +1,615 @@
+.data
+    xy_label:   .asciiz "x\\y "        # Label at the top-left corner
+    indent:     .asciiz " "          # 4 spaces indent to align rows
+
+    board:      .space 225               # 15x15 board
+    newline:    .asciiz "\n"
+    space:      .asciiz " "
+    prompt1:    .asciiz "Player 1, please input your coordinates (x,y): "
+    prompt2:    .asciiz "Player 2, please input your coordinates (x,y): "
+    invalid:    .asciiz "Invalid input. Try again.\n"
+    inputBuf:   .space 100
+    charX:      .byte 'X'
+    charO:      .byte 'O'
+    dot:        .byte '.'
+    outbuf:     .space 1
+    filename:   .asciiz "result.txt"
+    msg_p1:     .asciiz "Player 1 wins\n"
+    msg_p2:     .asciiz "Player 2 wins\n"
+    msg_tie:    .asciiz "Tie\n"
+
+.text 
+main:
+    # Initialize board with '.'
+    li $t0, 0
+    la $t1, board
+init_loop:
+    li $t2, 225
+    beq $t0, $t2, show_empty    # once full, jump to print empty board
+    la $t3, dot
+    lb $t4, 0($t3)
+    sb $t4, 0($t1)
+    addi $t0, $t0, 1
+    addi $t1, $t1, 1
+    j init_loop
+
+show_empty:
+    jal print_board            # display empty board at start
+
+play_game:
+    # === Player 1 ===
+    la   $a0, prompt1          # pass prompt1 pointer
+    jal  get_coordinates       # will print prompt & loop until valid
+    li   $s2, 1
+    jal  update_board
+    jal  print_board
+    move $a0, $s0
+    move $a1, $s1
+    move $a2, $s2
+    jal check_win
+    beq $v0, 1, player1_wins
+    jal check_full_board
+    beq $v0, 1, tie_game
+
+    # === Player 2 ===
+    la   $a0, prompt2
+    jal  get_coordinates
+    li   $s2, 2
+    jal  update_board
+    jal  print_board
+    move $a0, $s0
+    move $a1, $s1
+    move $a2, $s2
+    jal check_win
+    beq $v0, 1, player2_wins
+    jal check_full_board
+    beq $v0, 1, tie_game
+
+    j play_game
+
+player1_wins:
+    la $a0, msg_p1
+    li $v0, 4
+    syscall
+    la $a0, msg_p1
+    jal write_result_file
+    li $v0, 10
+    syscall
+
+player2_wins:
+    la $a0, msg_p2
+    li $v0, 4
+    syscall
+    la $a0, msg_p2
+    jal write_result_file
+    li $v0, 10
+    syscall
+
+tie_game:
+    la $a0, msg_tie
+    li $v0, 4
+    syscall
+    la $a0, msg_tie
+    jal write_result_file
+    li $v0, 10
+    syscall
+
+get_coordinates:
+    # $a0 = address of prompt string (prompt1 or prompt2)
+    move    $s7, $a0        # save it
+
+get_input:
+    # — print the prompt —
+    move    $a0, $s7
+    li      $v0, 4
+    syscall
+
+    # — read one line —
+    li      $v0, 8
+    la      $a0, inputBuf
+    li      $a1, 100
+    syscall
+
+    # — reset parse vars —
+    li      $t2, 0         # x
+    li      $t3, 0         # y
+    li      $t5, -1        # comma flag
+
+    la      $t0, inputBuf
+parse_loop:
+    lb      $t1, 0($t0)
+    beq     $t1, 0xA, parse_done
+    beq     $t1, 0,   parse_done
+    beq     $t1, 44,  found_comma
+    blt     $t1, 48,  invalid_input
+    bgt     $t1, 57,  invalid_input
+    li      $t6, 10
+    sub     $t1, $t1, 48
+    beq     $t5, -1, build_x
+    mul     $t3, $t3, $t6
+    add     $t3, $t3, $t1
+    j       next_char
+
+build_x:
+    mul     $t2, $t2, $t6
+    add     $t2, $t2, $t1
+    j       next_char
+
+found_comma:
+    li      $t5, 1
+    j       next_char
+
+next_char:
+    addi    $t0, $t0, 1
+    j       parse_loop
+
+parse_done:
+    # — bounds 0..14 —
+    li      $t6, 14
+    blt     $t2, 0,     invalid_input
+    bgt     $t2, $t6,   invalid_input
+    blt     $t3, 0,     invalid_input
+    bgt     $t3, $t6,   invalid_input
+
+    # — check empty cell —
+    mul     $t7, $t2, 15
+    add     $t7, $t7, $t3
+    la      $t8, board
+    add     $t8, $t8, $t7
+    lb      $t9, 0($t8)
+    la      $t0, dot
+    lb      $t0, 0($t0)
+    bne     $t9, $t0,   invalid_input
+
+    # — success: stash & return —
+    move    $s0, $t2      # x
+    move    $s1, $t3      # y
+    jr      $ra
+
+invalid_input:
+    la      $a0, invalid
+    li      $v0, 4
+    syscall
+    j       get_input     # go back and re-print prompt
+
+update_board:
+    # Inputs: $s0 = x, $s1 = y, $s2 = player
+    mul $t0, $s0, 15
+    add $t0, $t0, $s1
+    la $t1, board
+    add $t1, $t1, $t0
+    li $t2, 'X'
+    li $t3, 'O'
+    beq $s2, 1, store_x
+    sb $t3, 0($t1)
+    jr $ra
+store_x:
+    sb $t2, 0($t1)
+    jr $ra
+
+print_board:
+    # --- AXIS LABEL ---
+    li   $v0, 4
+    la   $a0, xy_label    # print "x\y " at the crossroad
+    syscall
+
+    # --- COLUMN HEADER ---
+    li   $t0, 0            # col index
+col_header:
+    move $a0, $t0
+    li   $v0, 1           # print integer
+    syscall
+
+    # pad to width=3: single-digit -> 2 spaces; else -> 1 space
+    blt  $t0, 10, two_spaces_col
+    la   $a0, space
+    li   $v0, 4
+    syscall
+    j    header_next
+
+two_spaces_col:
+    la   $a0, space
+    li   $v0, 4
+    syscall
+    la   $a0, space
+    li   $v0, 4
+    syscall
+
+header_next:
+    addi $t0, $t0, 1
+    li   $t1, 15
+    blt  $t0, $t1, col_header
+
+    # newline after headers
+    li   $v0, 4
+    la   $a0, newline
+    syscall
+
+    # --- EACH ROW WITH LEFT‑ALIGNED ROW LABEL ---
+    li   $t0, 0            # row index
+row_loop:
+    # indent to align under header
+    li   $v0, 4
+    la   $a0, indent
+    syscall
+
+    # print row number
+    move $a0, $t0
+    li   $v0, 1
+    syscall
+
+    # pad to width=3: single-digit -> 2 spaces; else -> 1 space
+    blt  $t0, 10, row_two_spaces
+    la   $a0, space
+    li   $v0, 4
+    syscall
+    j    row_label_done
+
+row_two_spaces:
+    la   $a0, space
+    li   $v0, 4
+    syscall
+    la   $a0, space
+    li   $v0, 4
+    syscall
+
+row_label_done:
+
+    # print the 15 board cells in this row
+    li   $t1, 0            # col counter
+print_cells:
+    # addr of board[row][col]
+    mul  $t2, $t0, 15
+    add  $t2, $t2, $t1
+    la   $t3, board
+    add  $t3, $t3, $t2
+    lb   $a0, 0($t3)
+
+    # print the piece ('.'/'X'/'O')
+    li   $v0, 11
+    syscall
+
+    # two spaces to fill field
+    la   $a0, space
+    li   $v0, 4
+    syscall
+    la   $a0, space
+    li   $v0, 4
+    syscall
+
+    addi $t1, $t1, 1
+    li   $t4, 15
+    blt  $t1, $t4, print_cells
+
+    # end row
+    li   $v0, 4
+    la   $a0, newline
+    syscall
+
+    # next row
+    addi $t0, $t0, 1
+    li   $t5, 15
+    blt  $t0, $t5, row_loop
+
+    jr   $ra
+
+check_win:
+    # Inputs: $a0 = x, $a1 = y, $a2 = player (1 or 2)
+    move    $s4, $a0        # save x
+    move    $s5, $a1        # save y
+    move    $s6, $a2        # save player
+
+    # select piece char in $t7
+    li      $t0, 1
+    li      $t7, 'O'
+    beq     $s6, $t0, .useX
+    j       .char_set
+.useX:
+    li      $t7, 'X'
+.char_set:
+
+    la      $t1, board      # base address of board
+
+    # --- HORIZONTAL (dx=±1, dy=0) ---
+    li      $t2, 1          # count = 1 (the just-played piece)
+    li      $t3, 1          # step = 1
+
+.h_pos:
+    bgt     $t3, 4, .h_neg   # look up to 4 right
+    add     $t4, $s4, $t3    # nx = x + step
+    blt     $t4, 0, .h_break_pos
+    li      $t8, 14
+    bgt     $t4, $t8, .h_break_pos
+    move    $t6, $s5         # ny = y
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .h_inc_pos
+    j       .h_break_pos
+.h_inc_pos:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .h_pos
+.h_break_pos:
+    li      $t3, 1
+
+.h_neg:
+    bgt     $t3, 4, .h_check
+    sub     $t4, $s4, $t3    # nx = x - step
+    blt     $t4, 0, .h_break_neg
+    move    $t6, $s5
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .h_inc_neg
+    j       .h_break_neg
+.h_inc_neg:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .h_neg
+.h_break_neg:
+.h_check:
+    li      $t8, 5
+    blt     $t2, $t8, .vertical
+    li      $v0, 1
+    jr      $ra
+
+    # --- VERTICAL (dx=0, dy=±1) ---
+.vertical:
+    li      $t2, 1
+    li      $t3, 1
+.v_pos:
+    bgt     $t3, 4, .v_neg
+    move    $t4, $s4
+    add     $t6, $s5, $t3
+    blt     $t6, 0, .v_break_pos
+    li      $t8, 14
+    bgt     $t6, $t8, .v_break_pos
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .v_inc_pos
+    j       .v_break_pos
+.v_inc_pos:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .v_pos
+.v_break_pos:
+    li      $t3, 1
+.v_neg:
+    bgt     $t3, 4, .v_check
+    move    $t4, $s4
+    sub     $t6, $s5, $t3
+    blt     $t6, 0, .v_break_neg
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .v_inc_neg
+    j       .v_break_neg
+.v_inc_neg:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .v_neg
+.v_break_neg:
+.v_check:
+    li      $t8, 5
+    blt     $t2, $t8, .diag1
+    li      $v0, 1
+    jr      $ra
+
+    # --- DIAGONAL \ (dx=±1, dy=±1) ---
+.diag1:
+    li      $t2, 1
+    li      $t3, 1
+.d1_pos:
+    bgt     $t3, 4, .d1_neg
+    add     $t4, $s4, $t3
+    add     $t6, $s5, $t3
+    blt     $t4, 0, .d1_break_pos
+    blt     $t6, 0, .d1_break_pos
+    li      $t8, 14
+    bgt     $t4, $t8, .d1_break_pos
+    bgt     $t6, $t8, .d1_break_pos
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .d1_inc_pos
+    j       .d1_break_pos
+.d1_inc_pos:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .d1_pos
+.d1_break_pos:
+    li      $t3, 1
+.d1_neg:
+    bgt     $t3, 4, .d1_check
+    sub     $t4, $s4, $t3
+    sub     $t6, $s5, $t3
+    blt     $t4, 0, .d1_break_neg
+    blt     $t6, 0, .d1_break_neg
+    li      $t8, 14
+    bgt     $t4, $t8, .d1_break_neg
+    bgt     $t6, $t8, .d1_break_neg
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .d1_inc_neg
+    j       .d1_break_neg
+.d1_inc_neg:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .d1_neg
+.d1_break_neg:
+.d1_check:
+    li      $t8, 5
+    blt     $t2, $t8, .diag2
+    li      $v0, 1
+    jr      $ra
+
+    # --- DIAGONAL / (dx=±1, dy=∓1) ---
+.diag2:
+    li      $t2, 1
+    li      $t3, 1
+.d2_pos:
+    bgt     $t3, 4, .d2_neg
+    add     $t4, $s4, $t3
+    sub     $t6, $s5, $t3
+    blt     $t4, 0, .d2_break_pos
+    blt     $t6, 0, .d2_break_pos
+    li      $t8, 14
+    bgt     $t4, $t8, .d2_break_pos
+    bgt     $t6, $t8, .d2_break_pos
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .d2_inc_pos
+    j       .d2_break_pos
+.d2_inc_pos:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .d2_pos
+.d2_break_pos:
+    li      $t3, 1
+.d2_neg:
+    bgt     $t3, 4, .d2_check
+    sub     $t4, $s4, $t3
+    add     $t6, $s5, $t3
+    blt     $t4, 0, .d2_break_neg
+    blt     $t6, 0, .d2_break_neg
+    li      $t8, 14
+    bgt     $t4, $t8, .d2_break_neg
+    bgt     $t6, $t8, .d2_break_neg
+    li      $t8, 15
+    mul     $t9, $t4, $t8
+    add     $t9, $t9, $t6
+    add     $t9, $t9, $t1
+    lb      $t0, 0($t9)
+    beq     $t0, $t7, .d2_inc_neg
+    j       .d2_break_neg
+.d2_inc_neg:
+    addi    $t2, $t2, 1
+    addi    $t3, $t3, 1
+    j       .d2_neg
+.d2_break_neg:
+.d2_check:
+    li      $t8, 5
+    blt     $t2, $t8, .no_win
+    li      $v0, 1
+    jr      $ra
+
+.no_win:
+    li      $v0, 0
+    jr      $ra
+
+check_full_board:
+    li $t0, 0
+    li $t1, 225
+    la $t2, board
+    la $t3, dot
+    lb $t3, 0($t3)
+check_loop:
+    beq $t0, $t1, board_full
+    lb $t4, 0($t2)
+    beq $t4, $t3, not_full
+    addi $t2, $t2, 1
+    addi $t0, $t0, 1
+    j check_loop
+board_full:
+    li $v0, 1
+    jr $ra
+not_full:
+    li $v0, 0
+    jr $ra
+
+write_result_file:
+    # $a0 = pointer to final message string
+    move   $t0, $a0        # save message pointer
+
+    # open file for write/truncate
+    li     $v0, 13
+    la     $a0, filename
+    li     $a1, 1          # O_WRONLY|O_CREAT
+    li     $a2, 0
+    syscall
+    move   $s3, $v0        # file descriptor
+
+    # write the 15×15 board
+    li     $t1, 0          # row counter
+write_rows:
+    li     $t2, 0          # col counter
+write_cols:
+    li     $t3, 15
+    mul    $t4, $t1, $t3
+    add    $t4, $t4, $t2
+    la     $t5, board
+    add    $t5, $t5, $t4
+    lb     $t6, 0($t5)
+    sb     $t6, outbuf
+    li     $v0, 15         # write syscall
+    move   $a0, $s3
+    la     $a1, outbuf
+    li     $a2, 1
+    syscall
+
+    # write space
+    li     $t6, 32
+    sb     $t6, outbuf
+    li     $v0, 15
+    move   $a0, $s3
+    la     $a1, outbuf
+    li     $a2, 1
+    syscall
+
+    addi   $t2, $t2, 1
+    blt    $t2, $t3, write_cols
+
+    # write newline
+    li     $t6, 10
+    sb     $t6, outbuf
+    li     $v0, 15
+    move   $a0, $s3
+    la     $a1, outbuf
+    li     $a2, 1
+    syscall
+
+    addi   $t1, $t1, 1
+    li     $t4, 15
+    blt    $t1, $t4, write_rows
+
+    # compute message length
+    move   $t3, $t0        # temp pointer
+    li     $t1, 0          # length counter
+strlen_loop:
+    lb     $t2, 0($t3)
+    beq    $t2, $zero, strlen_done
+    addi   $t1, $t1, 1
+    addi   $t3, $t3, 1
+    j      strlen_loop
+strlen_done:
+
+    # write final message
+    li     $v0, 15
+    move   $a0, $s3        # fd
+    move   $a1, $t0        # msg ptr
+    move   $a2, $t1        # msg length
+    syscall
+
+    # close file
+    li     $v0, 16
+    move   $a0, $s3
+    syscall
+    jr     $ra
